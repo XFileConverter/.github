@@ -63,6 +63,32 @@ jobs:
       - uses: astral-sh/setup-uv@v10.4.2
         with:
           python-version: ${{ matrix.python }}
+      - name: Clone required format/library modules
+        # xfc_core.testing (the conformance suite) runs them from checkouts listed in XFC_MODULE_DIRS
+        run: |
+          deps="${RUNNER_TEMP}/xfc-modules"
+          mkdir -p "$deps"
+          echo "XFC_MODULE_DIRS=$deps" >> "$GITHUB_ENV"
+          uv run --no-project python - "$deps" <<'PY'
+          import subprocess, sys, tomllib
+          from pathlib import Path
+
+          deps = Path(sys.argv[1])
+          prefixes = {"fmt.": "xfc-format-", "lib.": "xfc-lib-"}
+          todo, seen = [Path("pyproject.toml")], set()
+          while todo:
+              requires = tomllib.loads(todo.pop().read_text())["tool"]["xfc"].get("requires", {})
+              for module_id in requires:
+                  prefix = next((p for p in prefixes if module_id.startswith(p)), None)
+                  if prefix is None or module_id in seen:
+                      continue
+                  seen.add(module_id)
+                  repo = prefixes[prefix] + module_id[len(prefix):]
+                  print(f"clone {repo} for {module_id}")
+                  url = f"https://github.com/XFileConverter/{repo}.git"
+                  subprocess.run(["git", "clone", "--depth=1", "--quiet", url, str(deps / repo)], check=True)
+                  todo.append(deps / repo / "pyproject.toml")
+          PY
       - name: Install
         run: |
           if [ -f uv.lock ]; then uv sync --locked; else uv sync; fi
