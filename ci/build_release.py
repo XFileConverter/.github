@@ -8,6 +8,7 @@ Produces in --out:
   SHA256SUMS          checksums of the two files above
 
 Checks that the tag equals "v" + project.version and that the manifest is valid.
+Needs xfc-core installed (it owns the manifest rules); CI pins its version in ci/core-ref.
 Writes version= and prerelease= to $GITHUB_OUTPUT when set.
 """
 
@@ -21,8 +22,7 @@ import sys
 import zipfile
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-import manifest  # noqa: E402
+from xfc_core import manifest  # run with xfc-core installed: see ci/core-ref
 
 ZIP_EPOCH = (1980, 1, 1, 0, 0, 0)
 EXCLUDED_DIRS = {"__pycache__", ".pytest_cache", ".ruff_cache", ".mypy_cache"}
@@ -64,7 +64,7 @@ def build(root: Path, tag: str, out: Path) -> dict:
     if errors:
         raise SystemExit("manifest is invalid:\n" + "\n".join(map(str, errors)))
 
-    data = manifest.load(root)
+    data = manifest.load_pyproject(root)
     project, xfc = data["project"], data["tool"]["xfc"]
     version = project["version"]
     if tag != f"v{version}":

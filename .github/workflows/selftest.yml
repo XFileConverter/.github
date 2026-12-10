@@ -19,4 +19,8 @@ jobs:
           python-version: "3.13"
       - run: uvx ruff check --output-format=github .
       - run: uvx ruff format --check .
-      - run: uv run --no-project --with pytest pytest ci/tests -q
+      - name: Test CI scripts (with the pinned xfc-core)
+        run: |
+          uv run --no-project --with pytest \
+            --with "xfc-core @ git+https://github.com/XFileConverter/xfc-core@$(cat ci/core-ref)" \
+            pytest ci/tests -q

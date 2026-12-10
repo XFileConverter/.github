@@ -13,6 +13,10 @@ on:
         description: Ref of XFileConverter/.github to take the CI scripts from
         type: string
         default: v1
+      core-ref:
+        description: Tag of xfc-core whose manifest rules to use; empty = the tag pinned in ci/core-ref
+        type: string
+        default: ""
       attest:
         description: Create a build provenance attestation for the assets
         type: boolean
@@ -58,7 +62,12 @@ jobs:
 
       - name: Build assets
         id: build
-        run: uv run --no-project python .xfc-ci/ci/build_release.py . --tag "$GITHUB_REF_NAME" --out dist
+        env:
+          CORE_REF: ${{ inputs.core-ref }}
+        run: |
+          core_ref="${CORE_REF:-$(cat .xfc-ci/ci/core-ref)}"
+          uv run --no-project --with "xfc-core @ git+https://github.com/XFileConverter/xfc-core@$core_ref" \
+            python .xfc-ci/ci/build_release.py . --tag "$GITHUB_REF_NAME" --out dist
 
       - name: Attest build provenance
         if: inputs.attest

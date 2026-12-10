@@ -18,6 +18,10 @@ on:
         description: Ref of XFileConverter/.github to take the CI scripts from
         type: string
         default: v1
+      core-ref:
+        description: Tag of xfc-core whose manifest rules to use; empty = the tag pinned in ci/core-ref
+        type: string
+        default: ""
 
 permissions:
   contents: read
@@ -40,8 +44,13 @@ jobs:
           repository: XFileConverter/.github
           ref: ${{ inputs.ci-ref }}
           path: .xfc-ci
-      - name: Validate manifest
-        run: uv run --no-project python .xfc-ci/ci/validate_manifest.py .
+      - name: Validate manifest (rules of xfc-core)
+        env:
+          CORE_REF: ${{ inputs.core-ref }}
+        run: |
+          core_ref="${CORE_REF:-$(cat .xfc-ci/ci/core-ref)}"
+          uv run --no-project --with "xfc-core @ git+https://github.com/XFileConverter/xfc-core@$core_ref" \
+            python -m xfc_core.manifest validate .
       - name: Check lockfile is up to date
         run: |
           if [ -f uv.lock ]; then uv lock --check; else echo "::warning::no uv.lock committed"; fi
