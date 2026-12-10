@@ -82,7 +82,7 @@ jobs:
         id: bot
         if: vars.XFC_BOT_APP_ID != ''
         continue-on-error: true
-        uses: actions/create-github-app-token@v2
+        uses: actions/create-github-app-token@v3
         with:
           app-id: ${{ vars.XFC_BOT_APP_ID }}
           private-key: ${{ secrets.XFC_BOT_PRIVATE_KEY }}
