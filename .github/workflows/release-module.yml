@@ -3,7 +3,7 @@
 #
 # Assets: module.zip, xfc-manifest.json, SHA256SUMS (+ build provenance attestation).
 # Afterwards notifies xfc-registry so the index is rebuilt (needs the org's xfc-bot app:
-# variable XFC_BOT_APP_ID and secret XFC_BOT_PRIVATE_KEY; skipped when not configured).
+# variable XFC_BOT_CLIENT_ID and secret XFC_BOT_PRIVATE_KEY; skipped when not configured).
 name: Release module
 
 on:
@@ -37,13 +37,13 @@ jobs:
       id-token: write
       attestations: write
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7
         with:
           repository: XFileConverter/.github
           ref: ${{ inputs.ci-ref }}
           path: .xfc-ci
-      - uses: astral-sh/setup-uv@v6
+      - uses: astral-sh/setup-uv@v10.4.2
         with:
           python-version: "3.13"
 
@@ -62,7 +62,7 @@ jobs:
 
       - name: Attest build provenance
         if: inputs.attest
-        uses: actions/attest-build-provenance@v2
+        uses: actions/attest@v4
         with:
           subject-path: |
             dist/module.zip
@@ -80,14 +80,15 @@ jobs:
 
       - name: Get xfc-bot token
         id: bot
-        if: vars.XFC_BOT_APP_ID != ''
+        if: vars.XFC_BOT_CLIENT_ID != ''
         continue-on-error: true
-        uses: actions/create-github-app-token@v2
+        uses: actions/create-github-app-token@v3
         with:
-          app-id: ${{ vars.XFC_BOT_APP_ID }}
+          client-id: ${{ vars.XFC_BOT_CLIENT_ID }}
           private-key: ${{ secrets.XFC_BOT_PRIVATE_KEY }}
           owner: ${{ github.repository_owner }}
           repositories: ${{ inputs.registry-repo }}
+          permission-contents: write  # repository_dispatch needs contents:write
 
       - name: Notify registry
         if: steps.bot.outputs.token != ''
