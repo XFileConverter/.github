@@ -1,0 +1,70 @@
+# Reusable workflow: validate, lint and test an XFileConverter module.
+# Called from each module repo's ci.yml / release.yml:
+#   uses: XFileConverter/.github/.github/workflows/test-module.yml@v1
+name: Test module
+
+on:
+  workflow_call:
+    inputs:
+      python-versions:
+        description: JSON list of Python versions to test on
+        type: string
+        default: '["3.13", "3.14"]'
+      os:
+        description: JSON list of runner images to test on
+        type: string
+        default: '["ubuntu-latest", "windows-latest", "macos-latest"]'
+      ci-ref:
+        description: Ref of XFileConverter/.github to take the CI scripts from
+        type: string
+        default: v1
+
+permissions:
+  contents: read
+
+jobs:
+  manifest:
+    name: Manifest & lint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.13"
+      - name: Lint
+        run: |
+          uvx ruff check --output-format=github .
+          uvx ruff format --check .
+      - uses: actions/checkout@v5
+        with:
+          repository: XFileConverter/.github
+          ref: ${{ inputs.ci-ref }}
+          path: .xfc-ci
+      - name: Validate manifest
+        run: uv run --no-project python .xfc-ci/ci/validate_manifest.py .
+      - name: Check lockfile is up to date
+        run: |
+          if [ -f uv.lock ]; then uv lock --check; else echo "::warning::no uv.lock committed"; fi
+
+  test:
+    name: Test (${{ matrix.os }}, py${{ matrix.python }})
+    needs: manifest
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: ${{ fromJSON(inputs.os) }}
+        python: ${{ fromJSON(inputs.python-versions) }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v5
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Install
+        run: |
+          if [ -f uv.lock ]; then uv sync --locked; else uv sync; fi
+      - name: Test
+        run: uv run pytest

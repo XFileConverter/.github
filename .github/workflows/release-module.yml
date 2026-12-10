@@ -1,0 +1,100 @@
+# Reusable workflow: build and publish a release of an XFileConverter module.
+# Triggered by pushing a tag vX.Y.Z in the module repo; see the module template's release.yml.
+#
+# Assets: module.zip, xfc-manifest.json, SHA256SUMS (+ build provenance attestation).
+# Afterwards notifies xfc-registry so the index is rebuilt (needs the org's xfc-bot app:
+# variable XFC_BOT_APP_ID and secret XFC_BOT_PRIVATE_KEY; skipped when not configured).
+name: Release module
+
+on:
+  workflow_call:
+    inputs:
+      ci-ref:
+        description: Ref of XFileConverter/.github to take the CI scripts from
+        type: string
+        default: v1
+      attest:
+        description: Create a build provenance attestation for the assets
+        type: boolean
+        default: true
+      registry-repo:
+        description: Name of the registry repo (in the same org) to notify
+        type: string
+        default: xfc-registry
+    secrets:
+      XFC_BOT_PRIVATE_KEY:
+        required: false
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    name: Build & publish
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/checkout@v5
+        with:
+          repository: XFileConverter/.github
+          ref: ${{ inputs.ci-ref }}
+          path: .xfc-ci
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.13"
+
+      - name: Lock runtime dependencies (pylock.toml, PEP 751)
+        run: |
+          if [ -f uv.lock ]; then
+            uv export --locked --format pylock.toml --no-dev --no-emit-project --output-file pylock.toml
+          else
+            uv lock
+            uv export --frozen --format pylock.toml --no-dev --no-emit-project --output-file pylock.toml
+          fi
+
+      - name: Build assets
+        id: build
+        run: uv run --no-project python .xfc-ci/ci/build_release.py . --tag "$GITHUB_REF_NAME" --out dist
+
+      - name: Attest build provenance
+        if: inputs.attest
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: |
+            dist/module.zip
+            dist/xfc-manifest.json
+
+      - name: Publish GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PRERELEASE: ${{ steps.build.outputs.prerelease }}
+        run: |
+          flags=()
+          if [ "$PRERELEASE" = "true" ]; then flags+=(--prerelease); else flags+=(--latest); fi
+          gh release create "$GITHUB_REF_NAME" dist/module.zip dist/xfc-manifest.json dist/SHA256SUMS \
+            --verify-tag --generate-notes --title "$GITHUB_REF_NAME" "${flags[@]}"
+
+      - name: Get xfc-bot token
+        id: bot
+        if: vars.XFC_BOT_APP_ID != ''
+        continue-on-error: true
+        uses: actions/create-github-app-token@v2
+        with:
+          app-id: ${{ vars.XFC_BOT_APP_ID }}
+          private-key: ${{ secrets.XFC_BOT_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ inputs.registry-repo }}
+
+      - name: Notify registry
+        if: steps.bot.outputs.token != ''
+        continue-on-error: true  # the registry also rebuilds hourly
+        env:
+          GH_TOKEN: ${{ steps.bot.outputs.token }}
+          REGISTRY: ${{ github.repository_owner }}/${{ inputs.registry-repo }}
+        run: |
+          gh api "repos/$REGISTRY/dispatches" -f event_type=module-released \
+            -f "client_payload[repository]=$GITHUB_REPOSITORY" -f "client_payload[tag]=$GITHUB_REF_NAME"
