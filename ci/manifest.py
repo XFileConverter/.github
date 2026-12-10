@@ -52,7 +52,7 @@ SPEC_CLAUSE_RE = re.compile(r"^\s*(==|!=|<=|>=|<|>|~=)\s*\d+(?:\.\d+)*(?:(?:a|b|
 MIME_RE = re.compile(r"^[a-z0-9][a-z0-9.+-]*/[a-z0-9][a-z0-9.+-]*$")
 INTERNAL_RE = re.compile(r"^xfc/[a-z][a-z0-9]*(?:-[a-z0-9]+)*$")
 EXT_RE = re.compile(r"^[a-z0-9][a-z0-9._+-]*$")
-HEX_RE = re.compile(r"^(?:[0-9a-fA-F]{2})+$")
+MAGIC_RE = re.compile(r"^(?:[0-9a-fA-F]{2}|\?\?)+$")  # "??" = any byte
 OBJREF_RE = re.compile(r"^[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*:[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*$")
 CONFIG_TYPES = {"str": str, "path": str, "int": int, "float": (int, float), "bool": bool, "enum": str}
 
@@ -183,8 +183,9 @@ def validate(root: Path, repo_name: str | None = None) -> list[Problem]:
         c.error("project.dependencies", f"must be empty: {kind} runs on the bare runtime (stdlib only)")
 
     _check_kind_tables(c, xfc, kind, package)
-    format_ids = _check_formats(c, xfc.get("formats", []), kind, xfc.get("id", ""))
-    _check_conversions(c, xfc.get("conversions", []), kind, package, format_ids)
+    format_ids = _check_formats(c, xfc.get("formats", []), kind, xfc.get("id", ""), package)
+    requires = xfc.get("requires", {})
+    _check_conversions(c, xfc.get("conversions", []), kind, format_ids, requires if isinstance(requires, dict) else {})
     _check_config(c, xfc.get("config"))
     return c.problems
 
@@ -290,7 +291,7 @@ def _check_objref(c: _Checker, ref: Any, where: str, package: str, required: boo
         c.error(where, f"must point inside this module's package {package!r}")
 
 
-def _check_formats(c: _Checker, formats: Any, kind: str, module_id: str) -> set[str]:
+def _check_formats(c: _Checker, formats: Any, kind: str, module_id: str, package: str) -> set[str]:
     ids: set[str] = set()
     if not c.typed(formats, list, "tool.xfc.formats"):
         return ids
@@ -312,6 +313,7 @@ def _check_formats(c: _Checker, formats: Any, kind: str, module_id: str) -> set[
                 "parent",
                 "streaming",
                 "features",
+                "api",
             },
             where,
         )
@@ -329,11 +331,15 @@ def _check_formats(c: _Checker, formats: Any, kind: str, module_id: str) -> set[
                 c.error(f"{where}.id", "internal formats must be named 'xfc/<name>'")
             if kind != "format":
                 c.error(where, "internal formats can only be defined by a 'format' module")
-            if not isinstance(fmt.get("version"), int) or isinstance(fmt.get("version"), bool):
-                c.error(f"{where}.version", "internal formats need an integer version")
-            for key in ("extensions", "magic"):
+            if not isinstance(fmt.get("version"), int) or isinstance(fmt.get("version"), bool) or fmt["version"] < 1:
+                c.error(f"{where}.version", "internal formats need an integer version >= 1")
+            for key in ("extensions", "magic", "parent", "aliases"):
                 if key in fmt:
-                    c.error(f"{where}.{key}", "internal formats never exist as files")
+                    c.error(f"{where}.{key}", "not allowed on internal formats")
+            if "api" in fmt:
+                _check_objref(c, fmt["api"], f"{where}.api", package, required=False)
+            elif kind == "format":
+                c.warn(f"{where}.api", "missing; the format can't cross module boundaries")
         else:
             if fid.startswith("xfc/"):
                 c.error(f"{where}.id", "the 'xfc/' namespace is reserved for internal formats")
@@ -341,6 +347,8 @@ def _check_formats(c: _Checker, formats: Any, kind: str, module_id: str) -> set[
                 c.error(f"{where}.id", f"{fid!r} is not a lowercase MIME type")
             if "version" in fmt:
                 c.error(f"{where}.version", "only internal formats are versioned")
+            if "api" in fmt:
+                c.error(f"{where}.api", "only internal formats have an api class")
         if "label" in fmt:
             c.typed(fmt["label"], str, f"{where}.label")
         if "category" in fmt:
@@ -351,8 +359,11 @@ def _check_formats(c: _Checker, formats: Any, kind: str, module_id: str) -> set[
             c.str_list(fmt["aliases"], f"{where}.aliases", MIME_RE)
         if "features" in fmt:
             c.str_list(fmt["features"], f"{where}.features", NAME_RE)
-        if "parent" in fmt and (not isinstance(fmt["parent"], str) or not MIME_RE.match(fmt["parent"])):
-            c.error(f"{where}.parent", "must be a MIME type")
+        if "parent" in fmt:
+            if not isinstance(fmt["parent"], str) or not MIME_RE.match(fmt["parent"]):
+                c.error(f"{where}.parent", "must be a MIME type")
+            elif fmt["parent"] == fid:
+                c.error(f"{where}.parent", "a format can't be its own parent")
         if "streaming" in fmt:
             c.typed(fmt["streaming"], bool, f"{where}.streaming")
         for j, sig in enumerate(fmt.get("magic", []) if isinstance(fmt.get("magic"), list) else []):
@@ -362,8 +373,12 @@ def _check_formats(c: _Checker, formats: Any, kind: str, module_id: str) -> set[
             off = sig.get("offset", 0)
             if not isinstance(off, int) or isinstance(off, bool) or off < 0:
                 c.error(f"{sw}.offset", "must be a non-negative integer")
-            if not isinstance(sig.get("hex"), str) or not HEX_RE.match(sig["hex"]):
-                c.error(f"{sw}.hex", "must be an even-length hex string")
+            hex_text = sig.get("hex")
+            compact = "".join(hex_text.split()) if isinstance(hex_text, str) else ""
+            if not MAGIC_RE.match(compact):
+                c.error(f"{sw}.hex", "must be hex byte pairs, '??' for any byte (spaces are ignored)")
+            elif compact.replace("??", "") == "":
+                c.error(f"{sw}.hex", "needs at least one fixed byte")
     if kind == "format":
         own = module_id.removeprefix("fmt.")
         if f"xfc/{own}" not in ids:
@@ -371,7 +386,7 @@ def _check_formats(c: _Checker, formats: Any, kind: str, module_id: str) -> set[
     return ids
 
 
-def _check_conversions(c: _Checker, conversions: Any, kind: str, package: str, local: set[str]) -> None:
+def _check_conversions(c: _Checker, conversions: Any, kind: str, local: set[str], requires: dict[str, Any]) -> None:
     if not c.typed(conversions, list, "tool.xfc.conversions"):
         return
     if conversions and kind != "converter":
@@ -389,12 +404,24 @@ def _check_conversions(c: _Checker, conversions: Any, kind: str, package: str, l
                 c.error(f"{where}.{side}", "must be a non-empty list of format ids")
                 continue
             for v in c.str_list(vals, f"{where}.{side}"):
-                if not (MIME_RE.match(v) or INTERNAL_RE.match(v)):
+                if INTERNAL_RE.match(v):
+                    owner = "fmt." + v.removeprefix("xfc/")
+                    if owner not in requires:
+                        c.error(f"{where}.{side}", f"{v!r} is an internal format: add {owner!r} to [tool.xfc.requires]")
+                elif not MIME_RE.match(v):
                     c.error(f"{where}.{side}", f"{v!r} is not a format id")
         cost = conv.get("cost", 1)
         if not isinstance(cost, (int, float)) or isinstance(cost, bool) or cost <= 0:
             c.error(f"{where}.cost", "must be a positive number")
-        _check_objref(c, conv.get("options"), f"{where}.options", package, required=False)
+        if "options" in conv:
+            if isinstance(conv["options"], str):
+                c.error(
+                    f"{where}.options",
+                    "must be an inline table of option fields, e.g. "
+                    '[tool.xfc.conversions.options] quality = {type = "int", default = 90}',
+                )
+            else:
+                _check_fields(c, conv["options"], f"{where}.options")
         if "streaming" in conv:
             c.typed(conv["streaming"], bool, f"{where}.streaming")
         if "preserves" in conv:
@@ -410,11 +437,15 @@ def _check_config(c: _Checker, config: Any) -> None:
     sv = config.get("schema-version")
     if not isinstance(sv, int) or isinstance(sv, bool) or sv < 1:
         c.error("tool.xfc.config.schema-version", "must be an integer >= 1")
-    fields = config.get("fields", {})
-    if not c.typed(fields, dict, "tool.xfc.config.fields"):
+    _check_fields(c, config.get("fields", {}), "tool.xfc.config.fields")
+
+
+def _check_fields(c: _Checker, fields: Any, base: str) -> None:
+    """Field specs, shared by config fields and conversion options."""
+    if not c.typed(fields, dict, base):
         return
     for key, spec in fields.items():
-        where = f"tool.xfc.config.fields.{key}"
+        where = f"{base}.{key}"
         if not re.match(r"^[a-z][a-z0-9_]*$", key):
             c.error(where, "field names must be snake_case")
         if not c.typed(spec, dict, where):
@@ -430,8 +461,20 @@ def _check_config(c: _Checker, config: Any) -> None:
             choices = c.str_list(spec.get("choices"), f"{where}.choices")
             if not choices:
                 c.error(f"{where}.choices", "enum fields need a non-empty list of choices")
+        bounds = {}
+        for bound in ("min", "max"):
+            if bound in spec:
+                if typ not in ("int", "float"):
+                    c.error(f"{where}.{bound}", "only for int and float fields")
+                elif c.typed(spec[bound], (int, float), f"{where}.{bound}"):
+                    bounds[bound] = spec[bound]
         if "default" not in spec:
             c.error(f"{where}.default", "missing")
         elif c.typed(spec["default"], CONFIG_TYPES[typ], f"{where}.default"):
-            if typ == "enum" and spec["default"] not in spec.get("choices", []):
+            default = spec["default"]
+            if typ == "enum" and default not in spec.get("choices", []):
                 c.error(f"{where}.default", "not one of the choices")
+            if "min" in bounds and default < bounds["min"]:
+                c.error(f"{where}.default", f"must be >= {bounds['min']}")
+            if "max" in bounds and default > bounds["max"]:
+                c.error(f"{where}.default", f"must be <= {bounds['max']}")

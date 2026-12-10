@@ -38,11 +38,22 @@ extensions = ["png"]
 magic = [{ offset = 0, hex = "89504e470d0a1a0a" }]
 label = "PNG image"
 
+[[tool.xfc.formats]]
+id = "image/webp"
+extensions = ["webp"]
+magic = [{ offset = 0, hex = "52494646 ???????? 57454250" }]
+label = "WebP image"
+
 [[tool.xfc.conversions]]
 from = ["image/png"]
 to = ["xfc/raster"]
 cost = 1
-options = "xfc_conv_demo.options:SCHEMA"
+
+[[tool.xfc.conversions]]
+from = ["xfc/raster"]
+to = ["image/webp"]
+[tool.xfc.conversions.options]
+quality = { type = "int", default = 80, min = 1, max = 100, label = "Quality" }
 
 [tool.xfc.config]
 schema-version = 1
@@ -89,6 +100,11 @@ def test_valid_converter(tmp_path: Path) -> None:
         ('default = "best"', 'default = "medium"', "tool.xfc.config.fields.mode.default"),
         ("default = 90", 'default = "90"', "tool.xfc.config.fields.quality.default"),
         ("dependencies = []", 'dependencies = ["xfc-core"]', "project.dependencies[0]"),
+        ('hex = "89504e470d0a1a0a"', 'hex = "????"', "tool.xfc.formats[0].magic[0].hex"),
+        ("cost = 1\n", 'cost = 1\noptions = "xfc_conv_demo.options:SCHEMA"\n', "tool.xfc.conversions[0].options"),
+        ("default = 80, min = 1", "default = 0, min = 1", "tool.xfc.conversions[1].options.quality.default"),
+        ('"fmt.raster" = ">=1,<2"\n', "", "tool.xfc.conversions[0].to"),
+        ('label = "PNG image"', 'label = "PNG image"\napi = "xfc_conv_demo:X"', "tool.xfc.formats[0].api"),
     ],
 )
 def test_invalid_converter(tmp_path: Path, old: str, new: str, expected: str) -> None:
@@ -121,6 +137,7 @@ requires = { "xfc.core" = ">=0.1" }
 id = "xfc/raster"
 internal = true
 version = 1
+api = "xfc_format_raster:Raster"
 """
     root = make_module(tmp_path, text, package="xfc_format_raster")
     assert errors(manifest.validate(root)) == []
