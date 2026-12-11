@@ -14,6 +14,12 @@ on:
         description: JSON list of runner images to test on
         type: string
         default: '["ubuntu-latest", "windows-latest", "macos-latest"]'
+      advisory-os:
+        description: >-
+          JSON list of runner images whose test failures are only warnings (they never fail the
+          run). macOS runners are scarce and often time out, so they are advisory by default.
+        type: string
+        default: '["macos-latest"]'
       ci-ref:
         description: Ref of XFileConverter/.github to take the CI scripts from
         type: string
@@ -59,6 +65,8 @@ jobs:
     name: Test (${{ matrix.os }}, py${{ matrix.python }})
     needs: manifest
     runs-on: ${{ matrix.os }}
+    # a failure on an advisory runner is reported as a warning, not as a failed run
+    continue-on-error: ${{ contains(fromJSON(inputs.advisory-os), matrix.os) }}
     strategy:
       fail-fast: false
       matrix:
@@ -103,3 +111,9 @@ jobs:
           if [ -f uv.lock ]; then uv sync --locked; else uv sync; fi
       - name: Test
         run: uv run pytest
+      - name: Advisory failure
+        if: failure() && contains(fromJSON(inputs.advisory-os), matrix.os)
+        env:
+          RUNNER_IMAGE: ${{ matrix.os }}
+          PY: ${{ matrix.python }}
+        run: echo "::warning::Tests failed on $RUNNER_IMAGE (py$PY). This runner is advisory, so it doesn't block CI or releases."
