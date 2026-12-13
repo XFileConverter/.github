@@ -38,6 +38,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - uses: astral-sh/setup-uv@v10.4.2
         with:
           python-version: "3.13"
@@ -47,6 +49,7 @@ jobs:
           uvx ruff format --check .
       - uses: actions/checkout@v7
         with:
+          persist-credentials: false
           repository: XFileConverter/.github
           ref: ${{ inputs.ci-ref }}
           path: .xfc-ci
@@ -77,6 +80,8 @@ jobs:
         shell: bash
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - uses: astral-sh/setup-uv@v10.4.2
         with:
           python-version: ${{ matrix.python }}
